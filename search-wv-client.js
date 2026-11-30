@@ -265,6 +265,19 @@
         return `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(filename)}?width=320`;
     }
 
+    function itemUrl(item) {
+        if (item.is_article === 1) {
+            return mw.util.getUrl(item.name);
+        }
+        let url = mw.util.getUrl(item.article);
+        if (item.wd) {
+            url += '#' + item.wd;
+        } else {
+            url += '#' + item.name.replace(/ /g, '_');
+        }
+        return url;
+    }
+
     function renderGrid(results) {
         const $grid = $('#tpl-grid-results').empty();
         results.forEach(r => {
@@ -272,7 +285,9 @@
             const isArticle = item.is_article === 1;
             const $card = $('<div>').addClass('poi-card').toggleClass('is-article', isArticle);
 
-            const $images = $('<div>').addClass('poi-images');
+            const $images = $('<a>')
+                .addClass('poi-images')
+                .attr({ href: itemUrl(item), target: '_blank', rel: 'noopener' });
             [item.article_image, item.image].forEach(filename => {
                 if (!filename) return;
                 const $half = $('<div>').addClass('poi-half');
@@ -285,16 +300,6 @@
 
             const $caption = $('<div>').addClass('poi-caption').html(itemToInfoHtml(item));
             $card.append($images, $caption);
-
-            if (item.lat) {
-                $card.on('click', function(e) {
-                    if (!e.ctrlKey && !e.metaKey && !e.shiftKey && e.button !== 1) {
-                        e.preventDefault();
-                        switchTab('search');
-                        initMap(item, 17);
-                    }
-                });
-            }
             $grid.append($card);
         });
     }

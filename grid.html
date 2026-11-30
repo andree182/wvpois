@@ -154,12 +154,27 @@
                     <br/><small>${articleStr}${distStr}</small>`;
         }
 
+        function itemPrimaryUrl(item) {
+            if (item.is_article === 1) {
+                return wikiUrl(item.name);
+            }
+            let url = wikiUrl(item.article);
+            if (item.wd) {
+                url += '#' + encodeURIComponent(item.wd);
+            } else {
+                url += '#' + encodeURIComponent((item.name || '').replace(/ /g, '_'));
+            }
+            return url;
+        }
+
         function renderGrid(items) {
             const $grid = $('#grid-results').empty();
             items.forEach(item => {
                 const isArticle = item.is_article === 1;
                 const $card = $('<div>').addClass('poi-card').toggleClass('is-article', isArticle);
-                const $images = $('<div>').addClass('poi-images');
+                const $images = $('<a>')
+                    .addClass('poi-images')
+                    .attr({ href: itemPrimaryUrl(item), target: '_blank', rel: 'noopener' });
                 [item.article_image, item.image].forEach(filename => {
                     if (!filename) return;
                     const $half = $('<div>').addClass('poi-half');
