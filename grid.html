@@ -47,14 +47,12 @@
             height: 100%;
         }
         .poi-half {
-            width: 50%;
+            flex: 1 1 0;
+            min-width: 0;
             height: 100%;
             position: relative;
             overflow: hidden;
             background: #d8dde3;
-            display: flex;
-            align-items: center;
-            justify-content: center;
         }
         .poi-half + .poi-half {
             border-left: 1px solid rgba(255, 255, 255, 0.7);
@@ -64,23 +62,6 @@
             height: 100%;
             object-fit: cover;
             display: block;
-        }
-        .poi-half .no-img {
-            font-size: 11px;
-            color: #6b7280;
-            text-align: center;
-            padding: 8px;
-        }
-        .poi-half-tag {
-            position: absolute;
-            top: 6px;
-            left: 6px;
-            background: rgba(0, 0, 0, 0.55);
-            color: #fff;
-            font-size: 10px;
-            padding: 2px 5px;
-            border-radius: 3px;
-            pointer-events: none;
         }
         .poi-caption {
             position: absolute;
@@ -173,31 +154,23 @@
                     <br/><small>${articleStr}${distStr}</small>`;
         }
 
-        function halfHtml(filename, label) {
-            if (filename) {
-                return `<div class="poi-half">
-                    <span class="poi-half-tag">${label}</span>
-                    <img src="${commonsThumb(filename)}" alt="${escapeHtml(filename)}" loading="lazy">
-                </div>`;
-            }
-            return `<div class="poi-half">
-                <span class="poi-half-tag">${label}</span>
-                <div class="no-img">No image</div>
-            </div>`;
-        }
-
         function renderGrid(items) {
             const $grid = $('#grid-results').empty();
             items.forEach(item => {
                 const isArticle = item.is_article === 1;
                 const $card = $('<div>').addClass('poi-card').toggleClass('is-article', isArticle);
-                $card.html(`
-                    <div class="poi-images">
-                        ${halfHtml(item.article_image, 'Parent')}
-                        ${halfHtml(item.image, isArticle ? 'Article' : 'Item')}
-                    </div>
-                    <div class="poi-caption">${itemToInfoHtml(item)}</div>
-                `);
+                const $images = $('<div>').addClass('poi-images');
+                [item.article_image, item.image].forEach(filename => {
+                    if (!filename) return;
+                    const $half = $('<div>').addClass('poi-half');
+                    const $img = $('<img>')
+                        .attr({ src: commonsThumb(filename), alt: filename, loading: 'lazy' })
+                        .on('error', function() { $half.remove(); });
+                    $half.append($img);
+                    $images.append($half);
+                });
+                const $caption = $('<div>').addClass('poi-caption').html(itemToInfoHtml(item));
+                $card.append($images, $caption);
                 $grid.append($card);
             });
         }

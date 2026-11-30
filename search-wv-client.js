@@ -17,11 +17,21 @@
     let kartoMap = null;
     let markerLayer = null;
     let markerMap = new Map();
+    let lastResults = [];
 
     mw.util.addCSS(`
         #wiki-browser-app { 
-            display: flex; gap: 20px; flex-direction: column; 
+            display: flex; gap: 12px; flex-direction: column; 
             margin-top: 20px; border: 1px solid #ddd; padding: 20px; background: #f9f9f9;
+        }
+        .browser-tabs { display: flex; gap: 4px; border-bottom: 2px solid #ddd; }
+        .browser-tab {
+            padding: 8px 16px; border: 1px solid transparent; border-bottom: none;
+            background: transparent; cursor: pointer; font-size: 14px; font-weight: 600;
+            color: #555; border-radius: 4px 4px 0 0; margin-bottom: -2px;
+        }
+        .browser-tab.active {
+            background: #fff; color: #36c; border-color: #ddd; border-bottom: 2px solid #fff;
         }
         .browser-layout { display: flex; flex-direction: column; gap: 20px; min-height: 600px; }
         .browser-sidebar { width: 100%; display: flex; flex-direction: column; gap: 10px; }
@@ -34,6 +44,41 @@
         .tpl-res-item.is-article { border-left: 5px solid #ff5500; }
         
         #tpl-search-input { width: 100%; padding: 12px; font-size: 16px; border: 2px solid #36c; box-sizing: border-box; }
+
+        #tpl-grid-panel { display: none; }
+        #tpl-grid-results {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+            gap: 14px;
+        }
+        .poi-card {
+            position: relative;
+            aspect-ratio: 4 / 3;
+            background: #d8dde3;
+            border: 1px solid #ccc;
+            border-radius: 6px;
+            overflow: hidden;
+            cursor: pointer;
+        }
+        .poi-card.is-article { border-left: 6px solid #ff5500; }
+        .poi-images { display: flex; width: 100%; height: 100%; }
+        .poi-half {
+            flex: 1 1 0;
+            min-width: 0;
+            height: 100%;
+            overflow: hidden;
+        }
+        .poi-half + .poi-half { border-left: 1px solid rgba(255, 255, 255, 0.7); }
+        .poi-half img { width: 100%; height: 100%; object-fit: cover; display: block; }
+        .poi-caption {
+            position: absolute; left: 0; right: 0; bottom: 0;
+            padding: 8px 10px;
+            background: linear-gradient(transparent, rgba(0, 0, 0, 0.82) 30%);
+            color: #fff; font-size: 13px; line-height: 1.35;
+        }
+        .poi-caption a { color: #fff; text-decoration: none; }
+        .poi-caption a:hover { text-decoration: underline; }
+        .poi-caption small { color: #e2e8f0; }
         
         @media (min-width: 768px) {
             .browser-layout { flex-direction: row; height: 600px; }
@@ -41,26 +86,54 @@
         }
     `);
 
+    function switchTab(tabName) {
+        $('.browser-tab').removeClass('active');
+        $(`.browser-tab[data-tab="${tabName}"]`).addClass('active');
+        if (tabName === 'grid') {
+            $('.browser-layout').hide();
+            $('#tpl-grid-panel').show();
+            renderGrid(lastResults);
+        } else {
+            $('#tpl-grid-panel').hide();
+            $('.browser-layout').show();
+            if (kartoMap) {
+                setTimeout(() => kartoMap.invalidateSize(), 50);
+            }
+        }
+    }
+
     // Build the UI inside the page content
     $(function() {
         const $app = $('#wiki-browser-app');
         if (!$app.length) return;
 
-        const $layout = $('<div>').addClass('browser-layout');
-        
-        const $sidebar = $('<div>').addClass('browser-sidebar');
         const $input = $('<input>').attr({ type: 'text', id: 'tpl-search-input', placeholder: 'Initializing browser...' }).prop('disabled', true);
-        const $results = $('<ul>').attr('id', 'tpl-search-results');
         const $status = $('<div>').attr('id', 'tpl-search-status').css('font-size', '11px').text('Checking API...');
 
-        $sidebar.append($input, $status, $results);
+        const $tabs = $('<div>').addClass('browser-tabs').append(
+            $('<button>').attr({ type: 'button', 'data-tab': 'search' }).addClass('browser-tab active').text('Search'),
+            $('<button>').attr({ type: 'button', 'data-tab': 'grid' }).addClass('browser-tab').text('Picture Grid')
+        );
+        $tabs.on('click', '.browser-tab', function() {
+            switchTab($(this).data('tab'));
+        });
+
+        const $layout = $('<div>').addClass('browser-layout');
+        const $sidebar = $('<div>').addClass('browser-sidebar');
+        const $results = $('<ul>').attr('id', 'tpl-search-results');
+        $sidebar.append($results);
 
         const $main = $('<div>').addClass('browser-main');
         const $map = $('<div>').attr('id', 'tpl-search-map');
         $main.append($map);
 
         $layout.append($sidebar, $main);
-        $app.append($layout);
+
+        const $gridPanel = $('<div>').attr('id', 'tpl-grid-panel').append(
+            $('<div>').attr('id', 'tpl-grid-results')
+        );
+
+        $app.append($input, $status, $tabs, $layout, $gridPanel);
 
         initBrowser();
 
@@ -149,7 +222,9 @@
 
     async function performSearch(query) {
         if (!query.trim()) {
+            lastResults = [];
             $('#tpl-search-results').empty();
+            $('#tpl-grid-results').empty();
             $('#tpl-search-status').text('Ready.');
             return;
         }
@@ -186,7 +261,46 @@
                 <br/><small>${articleStr}</small>`;
     }
 
+    function commonsThumbUrl(filename) {
+        return `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(filename)}?width=320`;
+    }
+
+    function renderGrid(results) {
+        const $grid = $('#tpl-grid-results').empty();
+        results.forEach(r => {
+            const item = r.item;
+            const isArticle = item.is_article === 1;
+            const $card = $('<div>').addClass('poi-card').toggleClass('is-article', isArticle);
+
+            const $images = $('<div>').addClass('poi-images');
+            [item.article_image, item.image].forEach(filename => {
+                if (!filename) return;
+                const $half = $('<div>').addClass('poi-half');
+                const $img = $('<img>')
+                    .attr({ src: commonsThumbUrl(filename), alt: filename, loading: 'lazy' })
+                    .on('error', function() { $half.remove(); });
+                $half.append($img);
+                $images.append($half);
+            });
+
+            const $caption = $('<div>').addClass('poi-caption').html(itemToInfoHtml(item));
+            $card.append($images, $caption);
+
+            if (item.lat) {
+                $card.on('click', function(e) {
+                    if (!e.ctrlKey && !e.metaKey && !e.shiftKey && e.button !== 1) {
+                        e.preventDefault();
+                        switchTab('search');
+                        initMap(item, 17);
+                    }
+                });
+            }
+            $grid.append($card);
+        });
+    }
+
     function renderResults(results) {
+        lastResults = results;
         const $list = $('#tpl-search-results').empty();
         const browserPage = TARGET_PAGE.replace(/ /g, '_');
 
@@ -223,6 +337,10 @@
             }
             $list.append($li);
         });
+
+        if ($('#tpl-grid-panel').is(':visible')) {
+            renderGrid(results);
+        }
     }
 
     async function updateMapMarkers() {
