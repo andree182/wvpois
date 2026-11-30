@@ -136,10 +136,19 @@ ssh <your-username>@login.toolforge.org 'become wvpois bash -lc "
 
 ### 2. Updating / Redeploying Code
 
-Whenever you edit `app.py`, `update_db.py`, `test.html`, `search-wv-client.js`, or `README.md` locally, push the files and restart the web service:
+Using the included `Makefile`:
 ```bash
 cd /home/andree/src/wiki/wv/wikitech
-tar -cf - app.py update_db.py test.html search-wv-client.js README.md | \
+make deploy         # syntax-check, upload all files, restart webservice
+make deploy-static  # upload HTML/JS/README only (no restart)
+make update-db      # trigger one-off DB rebuild job on Toolforge
+make status         # webservice status, jobs list, and /api/status
+```
+
+Or manually:
+```bash
+cd /home/andree/src/wiki/wv/wikitech
+tar -cf - app.py update_db.py test.html grid.html search-wv-client.js README.md | \
   ssh <your-username>@login.toolforge.org \
   'become wvpois bash -lc "tar -xf - -C ~/www/python/src && webservice python3.13 restart"'
 ```

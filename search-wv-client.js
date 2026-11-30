@@ -18,13 +18,17 @@
     let markerLayer = null;
     let markerMap = new Map();
     let lastResults = [];
+    let lastMapItems = [];
+    let gridSource = 'map';
 
     mw.util.addCSS(`
         #wiki-browser-app { 
             display: flex; gap: 12px; flex-direction: column; 
             margin-top: 20px; border: 1px solid #ddd; padding: 20px; background: #f9f9f9;
         }
-        .browser-tabs { display: flex; gap: 4px; border-bottom: 2px solid #ddd; }
+        .browser-tabs { display: flex; gap: 4px; border-bottom: 2px solid #ddd; align-items: center; }
+        .browser-tab-spacer { flex: 1; }
+        .browser-sync-label { font-size: 12px; color: #444; display: flex; align-items: center; gap: 5px; cursor: pointer; user-select: none; padding-bottom: 4px; }
         .browser-tab {
             padding: 8px 16px; border: 1px solid transparent; border-bottom: none;
             background: transparent; cursor: pointer; font-size: 14px; font-weight: 600;
@@ -92,7 +96,8 @@
         if (tabName === 'grid') {
             $('.browser-layout').hide();
             $('#tpl-grid-panel').show();
-            renderGrid(lastResults);
+            const items = (gridSource === 'search' && lastResults.length) ? lastResults : lastMapItems;
+            renderGrid(items);
         } else {
             $('#tpl-grid-panel').hide();
             $('.browser-layout').show();
@@ -110,12 +115,35 @@
         const $input = $('<input>').attr({ type: 'text', id: 'tpl-search-input', placeholder: 'Initializing browser...' }).prop('disabled', true);
         const $status = $('<div>').attr('id', 'tpl-search-status').css('font-size', '11px').text('Checking API...');
 
+        const $syncCheck = $('<input>').attr({ type: 'checkbox', id: 'tpl-sync-map' });
+        const $syncLabel = $('<label>').addClass('browser-sync-label').append(
+            $syncCheck,
+            $('<span>').text('Update list when browsing map')
+        );
+
         const $tabs = $('<div>').addClass('browser-tabs').append(
             $('<button>').attr({ type: 'button', 'data-tab': 'search' }).addClass('browser-tab active').text('Search'),
-            $('<button>').attr({ type: 'button', 'data-tab': 'grid' }).addClass('browser-tab').text('Picture Grid')
+            $('<button>').attr({ type: 'button', 'data-tab': 'grid' }).addClass('browser-tab').text('Picture Grid'),
+            $('<div>').addClass('browser-tab-spacer'),
+            $syncLabel
         );
         $tabs.on('click', '.browser-tab', function() {
             switchTab($(this).data('tab'));
+        });
+        $syncCheck.on('change', function() {
+            if ($(this).is(':checked')) {
+                gridSource = 'map';
+                renderList(lastMapItems);
+                if ($('#tpl-grid-panel').is(':visible')) {
+                    renderGrid(lastMapItems);
+                }
+            } else if (lastResults.length) {
+                gridSource = 'search';
+                renderList(lastResults);
+                if ($('#tpl-grid-panel').is(':visible')) {
+                    renderGrid(lastResults);
+                }
+            }
         });
 
         const $layout = $('<div>').addClass('browser-layout');
@@ -223,9 +251,12 @@
     async function performSearch(query) {
         if (!query.trim()) {
             lastResults = [];
-            $('#tpl-search-results').empty();
-            $('#tpl-grid-results').empty();
-            $('#tpl-search-status').text('Ready.');
+            gridSource = 'map';
+            renderList(lastMapItems);
+            if ($('#tpl-grid-panel').is(':visible')) {
+                renderGrid(lastMapItems);
+            }
+            $('#tpl-search-status').text(`Showing ${lastMapItems.length} items in area.`);
             return;
         }
         $('#tpl-search-status').text('Searching...');
@@ -304,8 +335,7 @@
         });
     }
 
-    function renderResults(results) {
-        lastResults = results;
+    function renderList(results) {
         const $list = $('#tpl-search-results').empty();
         const browserPage = TARGET_PAGE.replace(/ /g, '_');
 
@@ -342,6 +372,12 @@
             }
             $list.append($li);
         });
+    }
+
+    function renderResults(results) {
+        lastResults = results;
+        gridSource = 'search';
+        renderList(results);
 
         if ($('#tpl-grid-panel').is(':visible')) {
             renderGrid(results);
@@ -367,6 +403,14 @@
         try {
             const res = await $.getJSON(API_URL + '/bbox', params);
             const visibleItems = res.results;
+            lastMapItems = visibleItems
+                .slice()
+                .sort((a, b) => (b.is_article || 0) - (a.is_article || 0))
+                .map(item => ({ item: item }));
+            if ($('#tpl-sync-map').is(':checked')) {
+                gridSource = 'map';
+                renderList(lastMapItems);
+            }
             const visibleKeys = new Set();
             
             visibleItems.forEach(item => {
