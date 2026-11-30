@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Wikivoyage POIs Browser</title>
+
+    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <style>
+        body { background: #f6f6f6; font-family: sans-serif; padding: 20px; margin: 0; }
+        .debug-bar {
+            background: #fff3cd; padding: 10px 14px; border: 1px solid #ffeeba;
+            margin-bottom: 16px; border-radius: 4px; font-size: 13px;
+            display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+        }
+        .debug-bar a { color: #0645ad; }
+    </style>
+</head>
+<body>
+    <div class="debug-bar">
+        <div>
+            <strong>Wikivoyage POIs Browser</strong> (using <code>search-wv-client.js</code> &amp; OSM tiles) —
+            API: <a id="active-api-url" target="_blank"></a>
+        </div>
+        <div>
+            Quick tests:
+            <a href="?">Global</a> |
+            <a href="?near_wd=Q243">Near Q243 (Eiffel)</a> |
+            <a href="?lat=48.8584&long=2.2945&name=Eiffel+Tower&article=Paris">Coords (Paris)</a> |
+            <a href="?api=http://localhost:8000/api">Local Flask (:8000)</a>
+        </div>
+    </div>
+
+    <div id="wiki-browser-app"></div>
+
+    <script>
+        const pageParams = new URLSearchParams(window.location.search);
+        if (pageParams.has('api')) {
+            window.WV_API_URL = pageParams.get('api');
+        }
+        const activeApiUrl = window.WV_API_URL || 'https://wvpois.toolforge.org/api';
+        const apiLink = document.getElementById('active-api-url');
+        apiLink.href = activeApiUrl;
+        apiLink.textContent = activeApiUrl;
+
+        const mw = {
+            config: {
+                get: (key) => ({
+                    'wgServer': 'https://en.wikivoyage.org',
+                    'wgScriptPath': '/w',
+                    'wgPageName': 'User:Andree.sk/ListingBrowser'
+                }[key])
+            },
+            util: {
+                wikiScript: () => 'index.php',
+                getUrl: (page) => `https://en.wikivoyage.org/wiki/${encodeURIComponent(page || '')}`,
+                addCSS: (css) => $('<style>').text(css).appendTo('head')
+            },
+            loader: {
+                using: () => Promise.resolve(),
+                require: (mod) => {
+                    if (mod === 'ext.kartographer.box') {
+                        return {
+                            map: (options) => {
+                                const map = L.map(options.container, {
+                                    center: options.center,
+                                    zoom: options.zoom
+                                });
+                                L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                                    attribution: '&copy; OpenStreetMap contributors',
+                                    maxZoom: 19
+                                }).addTo(map);
+                                return map;
+                            }
+                        };
+                    }
+                }
+            }
+        };
+
+        window.mw = mw;
+        window.mediaWiki = mw;
+        window.L = L;
+
+        $.getScript('search-wv-client.js').fail((xhr, status, err) => {
+            $('#wiki-browser-app').text('Failed to load search-wv-client.js (serve via HTTP, e.g. python3 -m http.server): ' + err);
+        });
+    </script>
+</body>
+</html>
