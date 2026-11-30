@@ -148,7 +148,7 @@ make status         # webservice status, jobs list, and /api/status
 Or manually:
 ```bash
 cd /home/andree/src/wiki/wv/wikitech
-tar -cf - app.py update_db.py test.html grid.html search-wv-client.js README.md | \
+tar -cf - app.py update_db.py test.html search-wv-client.js README.md | \
   ssh <your-username>@login.toolforge.org \
   'become wvpois bash -lc "tar -xf - -C ~/www/python/src && webservice python3.13 restart"'
 ```

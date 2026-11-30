@@ -442,11 +442,6 @@ def index():
     """Serve the interactive web client mockup."""
     return send_from_directory(BASE_DIR, 'test.html')
 
-@app.route('/grid', methods=['GET'])
-def grid_view():
-    """Serve the 4:3 picture matrix mockup."""
-    return send_from_directory(BASE_DIR, 'grid.html')
-
 @app.route('/search-wv-client.js', methods=['GET'])
 def client_js():
     """Serve the MediaWiki gadget client script."""

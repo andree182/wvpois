@@ -4,7 +4,7 @@ IMAGE    ?= python3.13
 URL      ?= https://$(TOOL).toolforge.org
 
 PY_FILES     = app.py update_db.py
-STATIC_FILES = test.html grid.html search-wv-client.js README.md
+STATIC_FILES = test.html search-wv-client.js README.md
 ALL_FILES    = $(PY_FILES) $(STATIC_FILES)
 
 SSH_CMD = ssh -o ControlPath=none $(SSH_HOST)
