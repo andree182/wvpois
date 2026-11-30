@@ -162,14 +162,41 @@ def score_fuzzy_candidate(row, parsed):
         avg_score += 0.05
     return avg_score
 
-def get_fts_capabilities(cursor):
-    """Detect whether listings_fts includes 'alt' and whether listings_trigram exists."""
+def get_schema_capabilities(cursor):
+    """Detect optional schema features (alt in FTS, trigram table, image column)."""
     cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='listings_trigram'")
     has_trigram = cursor.fetchone() is not None
     cursor.execute("PRAGMA table_info(listings_fts)")
-    cols = {r[1] for r in cursor.fetchall()}
-    has_alt = 'alt' in cols
-    return has_alt, has_trigram
+    fts_cols = {r[1] for r in cursor.fetchall()}
+    has_alt = 'alt' in fts_cols
+    cursor.execute("PRAGMA table_info(listings)")
+    listing_cols = {r[1] for r in cursor.fetchall()}
+    has_image = 'image' in listing_cols
+    return has_alt, has_trigram, has_image
+
+def attach_article_images(cursor, results, has_image):
+    """Attach parent article's P18 image as 'article_image' on each result."""
+    if not results:
+        return
+    if not has_image:
+        for r in results:
+            r.setdefault('image', None)
+            r['article_image'] = None
+        return
+
+    articles = sorted({r['article'] for r in results if r.get('article')})
+    art_img_map = {}
+    if articles:
+        placeholders = ','.join(['?'] * len(articles))
+        cursor.execute(
+            f"SELECT name, image FROM listings WHERE is_article = 1 AND image IS NOT NULL AND name IN ({placeholders})",
+            articles,
+        )
+        for row in cursor.fetchall():
+            art_img_map[row['name']] = row['image']
+
+    for r in results:
+        r['article_image'] = art_img_map.get(r.get('article'))
 
 def starts_with_word(text_norm, prefix_norm):
     """True if text_norm starts with prefix_norm followed by end-of-string or a non-word char."""
@@ -242,11 +269,12 @@ def execute_text_search(cursor, query, limit, bbox=None):
     2. Fuzzy trigram fallback + SequenceMatcher reranking (always below Stage 1).
     """
     parsed = parse_search_query(query)
-    has_alt, has_trigram = get_fts_capabilities(cursor)
+    has_alt, has_trigram, has_image = get_schema_capabilities(cursor)
     fts_query = build_fts_query(parsed, has_alt=has_alt)
     if not fts_query:
         return []
 
+    img_col = ", l.image" if has_image else ""
     bm25_expr = "bm25(listings_fts, 10.0, 5.0, 2.0)" if has_alt else "bm25(listings_fts, 10.0, 2.0)"
     bbox_sql = ""
     bbox_params = ()
@@ -264,7 +292,7 @@ def execute_text_search(cursor, query, limit, bbox=None):
     # Stage 1: Exact/prefix FTS5 search — prioritize exact name & articles in SQL
     stage1_pool = max(limit * 5, 250)
     cursor.execute(f"""
-        SELECT l.id, l.article, l.name, l.is_article, l.tid, l.lat, l.long, l.wd, l.alt,
+        SELECT l.id, l.article, l.name, l.is_article, l.tid, l.lat, l.long, l.wd, l.alt{img_col},
                {bm25_expr} AS _bm25
         FROM listings l
         JOIN listings_fts f ON l.id = f.rowid
@@ -294,7 +322,7 @@ def execute_text_search(cursor, query, limit, bbox=None):
             seen_ids = {r['id'] for r in results}
             tri_bm25 = "bm25(listings_trigram, 10.0, 5.0, 2.0)" if has_alt else "bm25(listings_trigram, 10.0, 2.0)"
             cursor.execute(f"""
-                SELECT l.id, l.article, l.name, l.is_article, l.tid, l.lat, l.long, l.wd, l.alt
+                SELECT l.id, l.article, l.name, l.is_article, l.tid, l.lat, l.long, l.wd, l.alt{img_col}
                 FROM listings l
                 JOIN listings_trigram f ON l.id = f.rowid
                 WHERE listings_trigram MATCH ?{bbox_sql}
@@ -414,6 +442,11 @@ def index():
     """Serve the interactive web client mockup."""
     return send_from_directory(BASE_DIR, 'test.html')
 
+@app.route('/grid', methods=['GET'])
+def grid_view():
+    """Serve the 4:3 picture matrix mockup."""
+    return send_from_directory(BASE_DIR, 'grid.html')
+
 @app.route('/search-wv-client.js', methods=['GET'])
 def client_js():
     """Serve the MediaWiki gadget client script."""
@@ -504,6 +537,8 @@ def search():
 
     conn = get_db_connection()
     cursor = conn.cursor()
+    _, _, has_image = get_schema_capabilities(cursor)
+    img_col = ", image" if has_image else ""
     
     results = []
 
@@ -511,8 +546,8 @@ def search():
     if not query and center_lat is not None and center_lon is not None:
         lat_min, lat_max, lon_min, lon_max = get_bounding_box(center_lat, center_lon, radius)
         
-        cursor.execute("""
-            SELECT id, article, name, is_article, tid, lat, long, wd, alt 
+        cursor.execute(f"""
+            SELECT id, article, name, is_article, tid, lat, long, wd, alt{img_col}
             FROM listings 
             WHERE lat BETWEEN ? AND ? 
               AND long BETWEEN ? AND ?
@@ -548,8 +583,10 @@ def search():
         
     else:
         # Invalid search arguments
+        conn.close()
         return jsonify({'error': 'Specify query parameter (q), coordinates (lat, lon), or Wikidata ID (near_wd)'}), 400
         
+    attach_article_images(cursor, results, has_image)
     conn.close()
 
     response_payload = {
@@ -585,12 +622,14 @@ def bbox():
 
     conn = get_db_connection()
     cursor = conn.cursor()
+    _, _, has_image = get_schema_capabilities(cursor)
+    img_col = ", image" if has_image else ""
     
     # Matching original client logic:
     # If zoomed out (zoom < 9), only return articles (main destinations)
     if zoom < 9:
-        query = """
-            SELECT id, article, name, is_article, tid, lat, long, wd, alt 
+        query = f"""
+            SELECT id, article, name, is_article, tid, lat, long, wd, alt{img_col}
             FROM listings 
             WHERE lat BETWEEN ? AND ? 
               AND long BETWEEN ? AND ? 
@@ -598,8 +637,8 @@ def bbox():
             LIMIT ?
         """
     else:
-        query = """
-            SELECT id, article, name, is_article, tid, lat, long, wd, alt 
+        query = f"""
+            SELECT id, article, name, is_article, tid, lat, long, wd, alt{img_col}
             FROM listings 
             WHERE lat BETWEEN ? AND ? 
               AND long BETWEEN ? AND ?
@@ -608,6 +647,7 @@ def bbox():
         
     cursor.execute(query, (lat_min, lat_max, lon_min, lon_max, limit))
     results = [dict(r) for r in cursor.fetchall()]
+    attach_article_images(cursor, results, has_image)
     conn.close()
     
     return jsonify({'results': results})

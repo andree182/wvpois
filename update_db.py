@@ -287,6 +287,72 @@ def fetch_coords_from_replica(qids):
         print(f"Warning: wikidatawiki replica lookup failed ({e}). Falling back to SPARQL.")
         return None
 
+def fetch_images_from_replica(qids):
+    """Query Toolforge's wikidatawiki SQL replica (page_props.page_image_free) for P18 images."""
+    valid_qids = [q for q in qids if q and q.startswith('Q')]
+    if not valid_qids:
+        return {}
+    try:
+        import toolforge
+    except ImportError:
+        return None
+
+    mapping = {}
+    try:
+        print(f"Fetching P18 images from wikidatawiki replica for {len(valid_qids)} QIDs...")
+        conn = toolforge.connect("wikidatawiki")
+        total_batches = math.ceil(len(valid_qids) / REPLICA_BATCH_SIZE)
+        with conn.cursor() as cur:
+            for i in range(0, len(valid_qids), REPLICA_BATCH_SIZE):
+                batch = valid_qids[i : i + REPLICA_BATCH_SIZE]
+                batch_num = i // REPLICA_BATCH_SIZE + 1
+                write_status(
+                    'running',
+                    'resolving_images',
+                    f'Replica image batch {batch_num}/{total_batches} ({min(i + len(batch), len(valid_qids))}/{len(valid_qids)} QIDs)',
+                )
+                placeholders = ','.join(['%s'] * len(batch))
+                query = f"""
+                    SELECT p.page_title, pp.pp_value
+                    FROM page p
+                    JOIN page_props pp ON p.page_id = pp.pp_page
+                    WHERE p.page_namespace = 0
+                      AND pp.pp_propname = 'page_image_free'
+                      AND p.page_title IN ({placeholders})
+                """
+                cur.execute(query, batch)
+                for row in cur.fetchall():
+                    qid = row[0].decode('utf-8') if isinstance(row[0], bytes) else row[0]
+                    img = row[1].decode('utf-8') if isinstance(row[1], bytes) else row[1]
+                    if img:
+                        mapping[qid] = img
+        conn.close()
+        print(f"Resolved {len(mapping)} P18 images from wikidatawiki replica.")
+        return mapping
+    except Exception as e:
+        print(f"Warning: wikidatawiki replica image lookup failed ({e}).")
+        return None
+
+def resolve_images(conn):
+    """Populate listings.image from wikidatawiki page_image_free (P18)."""
+    cursor = conn.cursor()
+    cursor.execute("SELECT DISTINCT wd FROM listings WHERE wd IS NOT NULL")
+    all_qids = [row[0] for row in cursor.fetchall()]
+    if not all_qids:
+        return
+
+    image_map = fetch_images_from_replica(all_qids)
+    if not image_map:
+        return
+
+    write_status('running', 'updating_images', f'Applying {len(image_map)} P18 images')
+    update_count = 0
+    for qid, img in image_map.items():
+        cursor.execute("UPDATE listings SET image = ? WHERE wd = ?", (img, qid))
+        update_count += cursor.rowcount
+    conn.commit()
+    print(f"Updated {update_count} listings with P18 images.")
+
 def fetch_coords_by_qids(qids):
     """Query Wikidata SPARQL for coordinates (P625) of specific QIDs."""
     endpoint_url = "https://query.wikidata.org/sparql"
@@ -402,7 +468,8 @@ def main():
         lat REAL,
         long REAL,
         wd TEXT,
-        alt TEXT
+        alt TEXT,
+        image TEXT
     );
     """)
     
@@ -445,6 +512,9 @@ def main():
     # (keeps database lightweight and focused on geographical listings)
     cursor.execute("DELETE FROM listings WHERE lat IS NULL OR long IS NULL")
     conn.commit()
+
+    # 5b. Populate P18 images from wikidatawiki replica
+    resolve_images(conn)
     
     # 6. Create remaining indexes
     print("Creating indexes...")
